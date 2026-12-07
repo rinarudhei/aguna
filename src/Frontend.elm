@@ -51,6 +51,7 @@ setNewPage maybeRoute model =
         Just Routes.Home ->
             Home.init
                 |> processUpdatePage Home HomeMsg model
+                |> Tuple.mapSecond (\homeCmd -> Cmd.batch [ homeCmd, cmd ])
 
         Just Routes.Login ->
             ( { model | page = NotFound }, cmd )
