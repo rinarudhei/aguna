@@ -1,5 +1,6 @@
 module Pages.Home exposing (Model, Msg, init, update, view)
 
+import Browser.Dom as Dom
 import Element
     exposing
         ( Device
@@ -8,6 +9,7 @@ import Element
         , Length
         , alignRight
         , centerX
+        , centerY
         , column
         , el
         , fill
@@ -21,6 +23,7 @@ import Element
         , moveDown
         , moveLeft
         , none
+        , padding
         , paragraph
         , px
         , rgb255
@@ -37,9 +40,13 @@ import Element.Background as Background
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
+import Element.Region as Region
 import Html exposing (Html, br)
 import Html.Attributes as HtmlAttr
+import Html.Events
+import Json.Decode as Decode
 import Style exposing (bodyLarge, bodyMedium, borderGrey, clashDisplay, darkPrimary, headlineFour, headlineThree, headlineTwo, lightGrey, paddings, satoshi, white)
+import Task
 
 
 ariaLabel : String -> Element.Attribute msg
@@ -113,6 +120,7 @@ viewMobileMenu device model =
                         { onPress = Just HeaderMenuClicked
                         , label = "Close menu"
                         , expanded = Just False
+                        , id = Nothing
                         }
                         (image [ width (px 16), height (px 16), ariaHidden ]
                             { src = "/icons/close.svg", description = "" }
@@ -130,12 +138,14 @@ baseIconButton :
     { onPress : Maybe msg
     , label : String
     , expanded : Maybe Bool
+    , id : Maybe String
     }
     -> Element msg
     -> Element msg
 baseIconButton config child =
     Input.button
-        ([ Border.width 1
+        ([ centerY
+         , Border.width 1
          , Border.color white
          , Element.focused [ Border.color darkPrimary ]
          , ariaLabel config.label
@@ -143,6 +153,13 @@ baseIconButton config child =
             ++ (case config.expanded of
                     Just isOpen ->
                         [ ariaExpanded isOpen ]
+
+                    Nothing ->
+                        []
+               )
+            ++ (case config.id of
+                    Just elementId ->
+                        [ Element.htmlAttribute (HtmlAttr.id elementId) ]
 
                     Nothing ->
                         []
@@ -159,13 +176,9 @@ viewHeader device model =
                 [ row [ width fill, clashDisplay, Font.size 24, paddings 20 20 20 24, spaceEvenly ]
                     [ el [ paddings 2 0 2 0 ] (baseLink "" (text "Aguna"))
                     , row [ spacing 20 ]
-                        [ baseIconButton
-                            { onPress = Just SearchMenuClicked, label = "Search", expanded = Just model.searchMenuOpened }
-                            (image [ width (px 16), height (px 16), ariaHidden ]
-                                { src = "/icons/search.svg", description = "" }
-                            )
+                        [ viewSearch 140 model
                         , baseIconButton
-                            { onPress = Just HeaderMenuClicked, label = "Open Menu", expanded = Just model.headerMenuIsOpened }
+                            { onPress = Just HeaderMenuClicked, label = "Open Menu", expanded = Just model.headerMenuIsOpened, id = Nothing }
                             (image [ width (px 16), height (px 16), ariaHidden ]
                                 { src = "/icons/menu.svg", description = "" }
                             )
@@ -177,36 +190,31 @@ viewHeader device model =
             column [ width fill, role "banner" ]
                 [ -- Top Header
                   row [ width fill, paddings 20 28 20 28 ]
-                    [ el []
-                        (baseIconButton
-                            { onPress = Just SearchMenuClicked
-                            , label = "Search"
-                            , expanded = Just model.searchMenuOpened
-                            }
-                            (image [ width (px 16), height (px 16), ariaHidden ]
-                                { src = "/icons/search.svg", description = "" }
-                            )
-                        )
+                    [ el [ width fill ] (viewSearch 200 model)
                     , el [ Font.size 24, clashDisplay, centerX, paddings 2 0 2 0 ] (baseLink "" (text "Aguna"))
-                    , row [ spacing 16 ]
-                        [ baseIconButton
-                            { onPress = Just SearchMenuClicked
-                            , label = "Cart"
-                            , expanded = Just model.searchMenuOpened
-                            }
-                            (image
-                                [ width (px 16), height (px 16), ariaHidden ]
-                                { src = "/icons/cart.svg", description = "" }
-                            )
-                        , baseIconButton
-                            { onPress = Nothing
-                            , label = "Account"
-                            , expanded = Nothing
-                            }
-                            (image [ width (px 16), height (px 16), ariaHidden ]
-                                { src = "/icons/user.svg", description = "" }
-                            )
-                        ]
+                    , el [ width fill ]
+                        (row [ alignRight, spacing 16 ]
+                            [ baseIconButton
+                                { onPress = Nothing
+                                , label = "Cart"
+                                , expanded = Nothing
+                                , id = Nothing
+                                }
+                                (image
+                                    [ width (px 16), height (px 16), ariaHidden ]
+                                    { src = "/icons/cart.svg", description = "" }
+                                )
+                            , baseIconButton
+                                { onPress = Nothing
+                                , label = "Account"
+                                , expanded = Nothing
+                                , id = Nothing
+                                }
+                                (image [ width (px 16), height (px 16), ariaHidden ]
+                                    { src = "/icons/user.svg", description = "" }
+                                )
+                            ]
+                        )
                     ]
 
                 -- Separator
@@ -217,6 +225,80 @@ viewHeader device model =
                 , row [ centerX, spacing 44, satoshi, Font.size 16, Font.color (rgb255 114 110 141), paddings 20 0 20 0, role "navigation", ariaLabel "Categories" ]
                     categories
                 ]
+
+
+searchInputId : String
+searchInputId =
+    "search-input"
+
+
+searchButtonId : String
+searchButtonId =
+    "search-button"
+
+
+{-| Send `msg` when Escape is pressed inside the element (including its children).
+-}
+onEscape : msg -> Element.Attribute msg
+onEscape msg =
+    Decode.field "key" Decode.string
+        |> Decode.andThen
+            (\key ->
+                if key == "Escape" then
+                    Decode.succeed msg
+
+                else
+                    Decode.fail "not Escape"
+            )
+        |> Html.Events.on "keydown"
+        |> Element.htmlAttribute
+
+
+{-| The search icon while search is closed, or the search input with its
+close button while it is open.
+-}
+viewSearch : Int -> Model -> Element Msg
+viewSearch inputWidth model =
+    if model.searchMenuOpened then
+        row [ centerY, spacing 8, role "search", onEscape SearchCloseClicked ]
+            [ Input.search
+                [ width (px inputWidth)
+                , paddings 6 10 6 10
+                , Border.width 1
+                , Border.rounded 0
+                , Border.color borderGrey
+                , Element.focused [ Border.color darkPrimary ]
+                , satoshi
+                , Font.size 14
+                , Font.color darkPrimary
+                , Element.htmlAttribute (HtmlAttr.id searchInputId)
+                ]
+                { onChange = SearchTextChanged
+                , text = model.searchMenuText
+                , placeholder = Just (Input.placeholder [] (text "Search items"))
+                , label = Input.labelHidden "Search items"
+                }
+            , baseIconButton
+                { onPress = Just SearchCloseClicked
+                , label = "Close search"
+                , expanded = Nothing
+                , id = Nothing
+                }
+                (image [ width (px 12), height (px 12), ariaHidden ]
+                    { src = "/icons/close.svg", description = "" }
+                )
+            ]
+
+    else
+        baseIconButton
+            { onPress = Just SearchMenuClicked
+            , label = "Search"
+            , expanded = Just False
+            , id = Just searchButtonId
+            }
+            (image [ width (px 16), height (px 16), ariaHidden ]
+                { src = "/icons/search.svg", description = "" }
+            )
 
 
 viewHeroButton : Device -> Element msg
@@ -363,101 +445,72 @@ viewHero device =
             viewBigHero device
 
 
-valueProposition :
-    Device
-    -> { icon : String, title : String, description : String }
-    -> Element msg
-valueProposition device cardConfig =
+type alias ValueProp =
+    { icon : String, title : String, description : String }
+
+
+valuePropositionItems : List ValueProp
+valuePropositionItems =
+    [ { icon = "/icons/delivery.svg", title = "Next day as standard", description = "Order before 3pm and get your order the next day" }
+    , { icon = "/icons/checkmark.svg", title = "High quality stuff", description = "We only sell sorted high-quality pre-loved products" }
+    , { icon = "/icons/purchase.svg", title = "Unbeatable prices", description = "You won't find better prices anywhere" }
+    , { icon = "/icons/sprout.svg", title = "Recycled packaging", description = "We use 100% recycled packaging" }
+    ]
+
+
+valueProposition : Device -> ValueProp -> Element msg
+valueProposition device item =
     let
-        ( cardWidth, cardPaddings ) =
+        ( maxCardWidth, cardPadding ) =
             case device.class of
                 Phone ->
-                    ( width (px 342), paddings 36 24 36 24 )
+                    ( 342, paddings 36 24 36 24 )
 
                 Tablet ->
-                    ( width (px 265), paddings 36 24 36 24 )
+                    ( 265, paddings 36 24 36 24 )
 
                 _ ->
-                    ( width (px 305), paddings 48 48 48 48 )
+                    ( 305, padding 48 )
     in
-    el [ Background.color lightGrey, cardWidth, cardPaddings ]
-        (column [ spacing 12 ]
-            [ image [ width (px 24), height (px 24), ariaHidden ]
-                { src = cardConfig.icon, description = "" }
-            , paragraph
-                [ headlineFour, Font.color darkPrimary, clashDisplay ]
-                [ text cardConfig.title ]
-            , paragraph
-                [ bodyMedium, Font.color darkPrimary, satoshi ]
-                [ text cardConfig.description ]
-            ]
-        )
+    column
+        [ Background.color lightGrey
+        , width (fill |> maximum maxCardWidth)
+        , cardPadding
+        , spacing 12
+        , Font.color darkPrimary
+        ]
+        [ image [ width (px 24), height (px 24), ariaHidden ] { src = item.icon, description = "" }
+        , paragraph [ Region.heading 3, headlineFour, clashDisplay ] [ text item.title ]
+        , paragraph [ bodyMedium, satoshi ] [ text item.description ]
+        ]
 
 
 valuePropositions : Device -> Element msg
 valuePropositions device =
     let
-        layoutStyles =
+        config =
             case device.class of
                 Phone ->
-                    [ paddings 48 24 50 25, spacing 36, centerX ]
+                    { outer = [ paddings 48 24 50 25 ]
+                    , title = paragraph [ headlineFour ] [ text "What makes our brand", html (br [] []), text "different" ]
+                    , container = column [ spacing 26, width fill ]
+                    }
 
                 Tablet ->
-                    [ paddings 48 24 50 24, spacing 36, centerX, width (fill |> maximum 600) ]
+                    { outer = [ paddings 48 24 50 24, width (fill |> maximum 600) ]
+                    , title = paragraph [ headlineThree, Font.center ] [ text "What makes our brand different" ]
+                    , container = wrappedRow [ spacing 22 ]
+                    }
 
                 _ ->
-                    [ paddings 80 80 82 80, spacing 36, centerX, width shrink ]
-
-        layoutContainerStyles =
-            case device.class of
-                Phone ->
-                    [ spacing 26 ]
-
-                Tablet ->
-                    [ spacing 22, spaceEvenly ]
-
-                _ ->
-                    [ spacing 22 ]
-
-        title =
-            case device.class of
-                Phone ->
-                    paragraph [ headlineFour, Font.color darkPrimary, clashDisplay ]
-                        [ text "What makes our brand"
-                        , html <| br [] []
-                        , text "different"
-                        ]
-
-                _ ->
-                    paragraph [ headlineThree, Font.color darkPrimary, clashDisplay, Font.center ]
-                        [ text "What makes our brand different"
-                        ]
-
-        layoutContainer attrs children =
-            case device.class of
-                Phone ->
-                    column attrs children
-
-                _ ->
-                    wrappedRow attrs children
+                    { outer = [ paddings 80 80 82 80, width shrink ]
+                    , title = paragraph [ headlineThree, Font.center ] [ text "What makes our brand different" ]
+                    , container = wrappedRow [ spacing 22 ]
+                    }
     in
-    column
-        layoutStyles
-        [ title
-        , layoutContainer layoutContainerStyles
-            [ valueProposition
-                device
-                { icon = "icons/delivery.svg", title = "Next day as standard", description = "Order before 3pm and get your order the next day" }
-            , valueProposition
-                device
-                { icon = "icons/checkmark.svg", title = "High quality stuff", description = "We only sell sorted high-quality pre-loved products" }
-            , valueProposition
-                device
-                { icon = "icons/purchase.svg", title = "Unbeatable prices", description = "You won't find better prices anywhere" }
-            , valueProposition
-                device
-                { icon = "icons/sprout.svg", title = "Recycled packaging", description = "We use 100% recycled packaging" }
-            ]
+    column (spacing 36 :: centerX :: Font.color darkPrimary :: config.outer)
+        [ el [ Region.heading 2, clashDisplay, width fill ] config.title
+        , config.container (List.map (valueProposition device) valuePropositionItems)
         ]
 
 
@@ -486,13 +539,32 @@ view device model =
 type Msg
     = HeaderMenuClicked
     | SearchMenuClicked
+    | SearchCloseClicked
+    | SearchTextChanged String
+    | NoOp
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
         SearchMenuClicked ->
-            ( { model | searchMenuOpened = not model.searchMenuOpened }, Cmd.none )
+            ( { model | searchMenuOpened = True }, focus searchInputId )
+
+        SearchCloseClicked ->
+            -- The close button disappears with the input, so hand focus back to the
+            -- search button instead of losing it to the top of the page.
+            ( { model | searchMenuOpened = False }, focus searchButtonId )
+
+        SearchTextChanged newText ->
+            ( { model | searchMenuText = newText }, Cmd.none )
+
+        NoOp ->
+            ( model, Cmd.none )
 
         HeaderMenuClicked ->
             ( { model | headerMenuIsOpened = not model.headerMenuIsOpened }, Cmd.none )
+
+
+focus : String -> Cmd Msg
+focus elementId =
+    Task.attempt (\_ -> NoOp) (Dom.focus elementId)
